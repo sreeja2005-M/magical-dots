@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Gesture-X 3D - Multi-Shape Magic</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; color: white; font-family: sans-serif; }
+        #status { 
+            position: absolute; top: 20px; left: 20px; z-index: 10; 
+            background: rgba(0, 255, 204, 0.1); padding: 15px; 
+            border-radius: 12px; border: 1px solid #00ffcc;
+            backdrop-filter: blur(5px);
+            box-shadow: 0 0 15px rgba(0, 255, 204, 0.2);
+        }
+        video { 
+            position: fixed; bottom: 20px; right: 20px; 
+            width: 180px; border-radius: 12px; 
+            opacity: 0.6; border: 2px solid #00ffcc;
+            transform: scaleX(-1);
+        }
+    </style>
+</head>
+<body>
+    <div id="status">
+        <strong>Gesture-X 3D</strong><br>
+        Status: <span id="info" style="color:#00ffcc">Click Screen to Start! 👆</span><br>
+        <small>Shapes: Sphere, Cube, Heart, Donut, Star ✨</small>
+    </div>
+    <video id="video" playsinline></video>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const particlesCount = 4000;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(particlesCount * 3);
+        const targetPositions = new Float32Array(particlesCount * 3);
+
+        // --- 1. Shape Calculations ---
+        function setSphere() {
+            for(let i=0; i<particlesCount * 3; i+=3) {
+                let phi = Math.random() * 6.28, theta = Math.acos(Math.random() * 2 - 1), r = 4.00;
+                targetPositions[i] = r * Math.sin(theta) * Math.cos(phi);
+                targetPositions[i+1] = r * Math.sin(theta) * Math.sin(phi);
+                targetPositions[i+2] = r * Math.cos(theta);
+            }
+        }
+        function setCube() {
+            for(let i=0; i<particlesCount * 3; i+=3) {
+                targetPositions[i] = (Math.random() - 0.5) * 7;
+                targetPositions[i+1] = (Math.random() - 0.5) * 7;
+                targetPositions[i+2] = (Math.random() - 0.5) * 7;
+            }
+        }
+        function setHeart() {
+            for(let i=0; i<particlesCount * 3; i+=3) {
+                let t = Math.random() * 6.28;
+                targetPositions[i] = (16 * Math.pow(Math.sin(t), 3)) / 5;
+                targetPositions[i+1] = (13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t)) / 5;
+                targetPositions[i+2] = (Math.random() - 0.5) * 2;
+            }
+        }
+        function setTorus() { // This is the "Donut" shape
+            for(let i=0; i<particlesCount * 3; i+=3) {
+                let u = Math.random() * Math.PI * 2;
+                let v = Math.random() * Math.PI * 2;
+                let R = 4.5, r = 1.5; 
+                targetPositions[i] = (R + r * Math.cos(v)) * Math.cos(u);
+                targetPositions[i+1] = (R + r * Math.cos(v)) * Math.sin(u);
+                targetPositions[i+2] = r * Math.sin(v);
+            }
+        }
+        function setStar() {
+            for(let i=0; i<particlesCount * 3; i+=3) {
+                let l = (Math.random() > 4.5) ? 8.0 : 3.0; 
+                let phi = Math.random() * Math.PI * 2;
+                let theta = Math.random() * Math.PI;
+                targetPositions[i] = l * Math.sin(theta) * Math.cos(phi);
+                targetPositions[i+1] = l * Math.sin(theta) * Math.sin(phi);
+                targetPositions[i+2] = l * Math.cos(theta);
+            }
+        }
+
+        // --- 2. Sound Logic ---
+        function playClickSound(idx) {
+            try {
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(300 + (idx * 80), audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+                osc.connect(gain); gain.connect(audioCtx.destination);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+            } catch(e) {}
+        }
+
+        // Initialize with Sphere
+        setSphere();
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const material = new THREE.PointsMaterial({ size: 0.035, color: 0x00ffcc, transparent: true, opacity: 0.9 });
+        const points = new THREE.Points(geometry, material);
+        scene.add(points);
+        camera.position.z = 8;
+
+        let shapeIndex = 0;
+        let isClosed = false;
+
+        // --- 3. The Toggle System ---
+        function toggleShape() {
+            shapeIndex = (shapeIndex + 1) % 5; // Updated to 5 shapes
+            const funcs = [setSphere, setCube, setHeart, setTorus, setStar];
+            const colors = [0x00ffcc, 0xffd700, 0xff0066, 0xffa500, 0xffffff];
+            
+            funcs[shapeIndex]();
+            material.color.setHex(colors[shapeIndex]);
+            playClickSound(shapeIndex);
+        }
+
+        // --- 4. Hand Tracking Logic ---
+        const videoElement = document.getElementById('video');
+        const handsAI = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        
+        handsAI.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5 });
+        handsAI.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                document.getElementById('info').innerText = "Hand Detected ✨";
+                let hand = results.multiHandLandmarks[0];
+
+                points.rotation.y = THREE.MathUtils.lerp(points.rotation.y, (hand[8].x - 0.5) * 6, 0.1);
+                points.rotation.x = THREE.MathUtils.lerp(points.rotation.x, (hand[8].y - 0.5) * 6, 0.1);
+
+                let indexTip = hand[8];
+                let wrist = hand[0];
+                let dist = Math.hypot(indexTip.x - wrist.x, indexTip.y - wrist.y);
+
+                if (dist < 0.18) { isClosed = true; } 
+                else if (dist > 0.30 && isClosed) {
+                    toggleShape();
+                    isClosed = false;
+                }
+            } else {
+                document.getElementById('info').innerText = "Show your hand 👋";
+            }
+        });
+
+        const cam = new Camera(videoElement, {
+            onFrame: async () => { await handsAI.send({image: videoElement}); },
+            width: 640, height: 480
+        });
+        cam.start();
+
+        // --- 5. Animation ---
+        function animate() {
+            requestAnimationFrame(animate);
+            const posArr = geometry.attributes.position.array;
+            for(let i=0; i<particlesCount * 3; i++) {
+                posArr[i] = THREE.MathUtils.lerp(posArr[i], targetPositions[i], 0.08);
+            }
+            geometry.attributes.position.needsUpdate = true;
+            points.rotation.z += 0.002;
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('mousedown', () => {
+            const dummyCtx = new (window.AudioContext || window.webkitAudioContext)();
+            dummyCtx.resume();
+            document.getElementById('info').innerText = "Magic Ready! Show Hand 👋";
+        });
+
+        animate();
+    </script>
+</body>
+</html>
